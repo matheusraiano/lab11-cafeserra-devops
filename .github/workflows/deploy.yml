@@ -1,0 +1,54 @@
+﻿name: CI/CD One-Page CaféSerra EC2
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositorio
+        uses: actions/checkout@v4
+
+      - name: Validar Dockerfile e construir imagem Docker
+        run: |
+          test -f Dockerfile
+          docker build -t cafeserra-onepage:latest .
+
+      - name: Enviar arquivos para a instancia EC2
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          source: "Dockerfile,index.html"
+          target: "/opt/lab11-cafeserra"
+          strip_components: 0
+
+      - name: Build e deploy do container na EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            cd /opt/lab11-cafeserra
+
+            if ! command -v docker >/dev/null 2>&1; then
+              sudo apt-get update -y
+              sudo apt-get install -y docker.io
+              sudo systemctl enable --now docker
+            fi
+
+            if sudo systemctl is-active --quiet nginx; then
+              sudo systemctl stop nginx
+              sudo systemctl disable nginx
+            fi
+
+            sudo docker build -t cafeserra-onepage:latest .
+            sudo docker rm -f cafeserra-container || true
+            sudo docker run -d --name cafeserra-container --restart always -p 80:80 cafeserra-onepage:latest
